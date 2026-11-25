@@ -1,0 +1,47 @@
+name: Kolkata (VECC) NOTAM Monitor
+
+on:
+  schedule:
+    # Runs every 30 minutes (24/7, 100% Free on GitHub Actions)
+    - cron: '*/30 * * * *'
+  workflow_dispatch: # Allows manual trigger from GitHub Actions tab
+
+permissions:
+  contents: write # Needed to commit updated seen_notams.json back to repo
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run NOTAM Monitor
+        env:
+          CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
+          CALLMEBOT_API_KEY: ${{ secrets.CALLMEBOT_API_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC || 'vecc_kolkata_notam_alerts' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ICAO_CODE: 'VECC'
+        run: |
+          python src/main.py
+
+      - name: Commit and push updated seen NOTAMs state
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/seen_notams.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto-update seen NOTAMs [skip ci]" && git push)

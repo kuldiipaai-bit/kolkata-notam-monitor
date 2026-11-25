@@ -1,0 +1,48 @@
+{
+  "airport": {
+    "icao": "VECC",
+    "name": "Netaji Subhash Chandra Bose International Airport, Kolkata",
+    "runways": {
+      "primary": ["19L", "01R", "19L/01R", "01R/19L"],
+      "secondary": ["19R", "01L", "19R/01L", "01L/19R"]
+    }
+  },
+  "rules": {
+    "electrical": {
+      "keywords": [
+        "ELECTRICAL",
+        "ELECTRIC",
+        "AGL",
+        "AERONAUTICAL GROUND LIGHTING",
+        "RUNWAY LIGHT",
+        "RUNWAY LIGHTS",
+        "EDGE LIGHT",
+        "EDGE LIGHTS",
+        "CENTRELINE LIGHT",
+        "CENTERLINE LIGHT",
+        "THRESHOLD LIGHT",
+        "APPROACH LIGHT",
+        "ALS",
+        "PAPI",
+        "POWER SUPPLY",
+        "SUBSTATION",
+        "SUB-STATION",
+        "CABLE FAULT",
+        "CABLE LAYING",
+        "CABLE WORK",
+        "LIGHTING SYSTEM"
+      ],
+      "q_codes": ["QL", "QE"]
+    },
+    "closure_indicators": [
+      "CLSD",
+      "CLOSED",
+      "NOT AVBL",
+      "NOT AVAILABLE",
+      "UNSERVICEABLE",
+      "U/S",
+      "RESTRICTED",
+      "SUSPENDED"
+    ]
+  }
+}

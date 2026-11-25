@@ -1,0 +1,219 @@
+import re
+import json
+import os
+from typing import Dict, List, Optional, Any
+
+
+class NotamFilter:
+    """
+    Parses and filters NOTAMs for Kolkata Airport (VECC).
+    Identifies:
+      1. Electrical related works (AGL, lighting, power, cables, etc.)
+      2. Primary runway (19L/01R) closure / unavailability
+      3. Secondary runway (19R/01L) closure / unavailability
+    """
+
+    def __init__(self, config_path: Optional[str] = None):
+        if config_path is None:
+            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            config_path = os.path.join(base_dir, "config", "keywords.json")
+
+        self.config = self._load_config(config_path)
+        self.primary_runways = self.config["airport"]["runways"]["primary"]
+        self.secondary_runways = self.config["airport"]["runways"]["secondary"]
+        self.electrical_keywords = self.config["rules"]["electrical"]["keywords"]
+        self.electrical_q_codes = self.config["rules"]["electrical"]["q_codes"]
+        self.closure_indicators = self.config["rules"]["closure_indicators"]
+
+    def _load_config(self, path: str) -> Dict[str, Any]:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+
+    def parse_raw_notam(self, raw_text: str) -> Dict[str, Any]:
+        """
+        Parses an ICAO format NOTAM into structured fields.
+        """
+        raw = raw_text.strip()
+
+        # Extract NOTAM ID (e.g. A0123/24, C0456/26, etc.)
+        id_match = re.search(r"\b([A-Z]\d{4}/\d{2})\b", raw)
+        notam_id = id_match.group(1) if id_match else "UNKNOWN"
+
+        # Extract Q-line if available (e.g. Q) VECC/QMRLC/IV/NBO/A/...)
+        q_match = re.search(r"Q\)\s*([^/\n]+)/([A-Z]{4,5})/", raw)
+        fir_or_loc = q_match.group(1).strip() if q_match else ""
+        q_code = q_match.group(2).strip() if q_match else ""
+
+        # Extract Item A (Location)
+        a_match = re.search(r"A\)\s*([A-Z]{4})", raw)
+        location = a_match.group(1).strip() if a_match else "VECC"
+
+        # Extract Item B (Start time) and C (End time)
+        b_match = re.search(r"B\)\s*(\d{10})", raw)
+        valid_from_raw = b_match.group(1).strip() if b_match else ""
+
+        c_match = re.search(r"C\)\s*(\d{10}|PERM|EST)", raw)
+        valid_to_raw = c_match.group(1).strip() if c_match else ""
+
+        # Extract Item E (Description body)
+        e_match = re.search(r"E\)\s*(.*?)(?=\s*[F|G]\)|\Z)", raw, re.DOTALL)
+        if e_match:
+            body = e_match.group(1).strip()
+        else:
+            # Fallback if no E) tag: use full raw text
+            body = raw
+
+        # Format dates nicely (YYMMDDhhmm -> YYYY-MM-DD hh:mm UTC)
+        valid_from = self._format_date(valid_from_raw)
+        valid_to = self._format_date(valid_to_raw)
+
+        return {
+            "notam_id": notam_id,
+            "location": location,
+            "q_code": q_code,
+            "valid_from_raw": valid_from_raw,
+            "valid_to_raw": valid_to_raw,
+            "valid_from": valid_from,
+            "valid_to": valid_to,
+            "body": body,
+            "raw_text": raw,
+        }
+
+    def _format_date(self, dt_str: str) -> str:
+        """
+        Formats date into both UTC and Indian Standard Time (IST, UTC+05:30).
+        Example: '2026-11-25 04:00 UTC (25-Nov 09:30 AM IST)'
+        """
+        if not dt_str:
+            return "N/A"
+        if dt_str in ["PERM", "EST"]:
+            return dt_str
+        if len(dt_str) == 10 and dt_str.isdigit():
+            # Format: YYMMDDhhmm
+            from datetime import datetime, timedelta, timezone
+
+            year = int("20" + dt_str[0:2])
+            month = int(dt_str[2:4])
+            day = int(dt_str[4:6])
+            hour = int(dt_str[6:8])
+            minute = int(dt_str[8:10])
+
+            dt_utc = datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
+            # IST is UTC + 5 hours 30 minutes
+            ist_offset = timedelta(hours=5, minutes=30)
+            dt_ist = dt_utc + ist_offset
+
+            utc_str = dt_utc.strftime("%Y-%m-%d %H:%M UTC")
+            ist_str = dt_ist.strftime("%d-%b-%Y %I:%M %p IST")
+            return f"{utc_str} ({ist_str})"
+        return dt_str
+
+    def evaluate_notam(self, notam: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Analyzes a parsed NOTAM and determines if it matches our criteria.
+        Returns match status, triggered categories, and summary explanations.
+        """
+        text_to_search = f"{notam.get('q_code', '')} {notam.get('body', '')} {notam.get('raw_text', '')}".upper()
+
+        matched_categories: List[str] = []
+        reasons: List[str] = []
+
+        # 1. Check Electrical / Lighting
+        is_electrical = False
+        q_code = notam.get("q_code", "").upper()
+        for qc in self.electrical_q_codes:
+            if q_code.startswith(qc):
+                is_electrical = True
+                reasons.append(f"ICAO Q-Code '{q_code}' indicates Electrical/Lighting facility.")
+                break
+
+        if not is_electrical:
+            for kw in self.electrical_keywords:
+                pattern = r"\b" + re.escape(kw) + r"\b"
+                if kw == "AGL":
+                    # In aviation, 'AGL' often means 'Above Ground Level' when used as a height measurement (e.g. '35M AGL', '100FT AGL').
+                    # We only match 'AGL' if it refers to Aeronautical Ground Lighting (e.g., AGL WORK, AGL CABLE, AGL SYSTEM, AGL LIGHTING)
+                    # or is not preceded by height numbers (M/FT).
+                    agl_matches = list(re.finditer(r"\bAGL\b", text_to_search))
+                    is_real_agl = False
+                    for m in agl_matches:
+                        start_idx = m.start()
+                        prefix = text_to_search[max(0, start_idx - 15):start_idx].strip()
+                        # If prefix ends with digits + M/FT (e.g., 35M, 100FT), it's height Above Ground Level
+                        if re.search(r"\d+\s*(?:M|FT|MTR|FEET)$", prefix):
+                            continue
+                        is_real_agl = True
+                        break
+                    if is_real_agl:
+                        is_electrical = True
+                        reasons.append("Contains Aeronautical Ground Lighting (AGL) keyword.")
+                        break
+                else:
+                    if re.search(pattern, text_to_search):
+                        is_electrical = True
+                        reasons.append(f"Contains electrical/lighting keyword: '{kw}'")
+                        break
+
+        if is_electrical:
+            matched_categories.append("ELECTRICAL_WORK")
+
+        # 2. Check Primary Runway (19L/01R) Closure / Unavailability
+        is_primary_closed = self._check_runway_closure(
+            self.primary_runways, text_to_search, q_code
+        )
+        if is_primary_closed:
+            matched_categories.append("PRIMARY_RUNWAY_CLOSED")
+            reasons.append("Primary Runway (19L/01R) is closed or not available.")
+
+        # 3. Check Secondary Runway (19R/01L) Closure / Unavailability
+        is_secondary_closed = self._check_runway_closure(
+            self.secondary_runways, text_to_search, q_code
+        )
+        if is_secondary_closed:
+            matched_categories.append("SECONDARY_RUNWAY_CLOSED")
+            reasons.append("Secondary Runway (19R/01L) is closed or not available.")
+
+        is_match = len(matched_categories) > 0
+
+        return {
+            "is_match": is_match,
+            "categories": matched_categories,
+            "reasons": reasons,
+            "notam": notam,
+        }
+
+    def _check_runway_closure(
+        self, runway_list: List[str], text: str, q_code: str
+    ) -> bool:
+        """
+        Verifies if any runway in runway_list is explicitly closed / unavailable.
+        """
+        # Look for mentions of any runway identifier in the list
+        runway_mentioned = False
+        matched_rwy_identifier = None
+
+        for rwy in runway_list:
+            # Matches 'RWY 19L', 'RUNWAY 19L', '19L/01R', etc.
+            pattern = r"(?:RWY|RUNWAY)?\s*\b" + re.escape(rwy) + r"\b"
+            if re.search(pattern, text):
+                runway_mentioned = True
+                matched_rwy_identifier = rwy
+                break
+
+        if not runway_mentioned:
+            return False
+
+        # If runway is mentioned, check if a closure indicator is present
+        # e.g. "RWY 19L/01R CLSD", "RWY 19L NOT AVBL", "RWY 01R CLOSED"
+        has_closure_word = False
+        for ind in self.closure_indicators:
+            pattern = r"\b" + re.escape(ind) + r"\b"
+            if re.search(pattern, text):
+                has_closure_word = True
+                break
+
+        # Also check Q-code for runway closure (QMRLC = Runway closed)
+        if q_code == "QMRLC" or "QMRLC" in text:
+            has_closure_word = True
+
+        return has_closure_word
