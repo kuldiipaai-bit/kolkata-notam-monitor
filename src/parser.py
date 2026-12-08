@@ -48,12 +48,15 @@ class NotamFilter:
         a_match = re.search(r"A\)\s*([A-Z]{4})", raw)
         location = a_match.group(1).strip() if a_match else "VECC"
 
-        # Extract Item B (Start time) and C (End time)
+        # Extract Item B (Start time), C (End time), and optional D (Schedule)
         b_match = re.search(r"B\)\s*(\d{10})", raw)
         valid_from_raw = b_match.group(1).strip() if b_match else ""
 
         c_match = re.search(r"C\)\s*(\d{10}|PERM|EST)", raw)
         valid_to_raw = c_match.group(1).strip() if c_match else ""
+
+        d_match = re.search(r"D\)\s*(.*?)(?=\s*E\))", raw, re.DOTALL)
+        schedule = re.sub(r"\s+", " ", d_match.group(1)).strip() if d_match else ""
 
         # Extract Item E (Description body)
         e_match = re.search(r"E\)\s*(.*?)(?=\s*[F|G]\)|\Z)", raw, re.DOTALL)
@@ -63,7 +66,7 @@ class NotamFilter:
             # Fallback if no E) tag: use full raw text
             body = raw
 
-        # Format dates nicely (YYMMDDhhmm -> YYYY-MM-DD hh:mm UTC)
+        # Format dates nicely (YYMMDDhhmm -> YYYY-MM-DD hh:mm UTC (IST))
         valid_from = self._format_date(valid_from_raw)
         valid_to = self._format_date(valid_to_raw)
 
@@ -75,6 +78,7 @@ class NotamFilter:
             "valid_to_raw": valid_to_raw,
             "valid_from": valid_from,
             "valid_to": valid_to,
+            "schedule": schedule,
             "body": body,
             "raw_text": raw,
         }
@@ -158,8 +162,9 @@ class NotamFilter:
             matched_categories.append("ELECTRICAL_WORK")
 
         # 2. Check Primary Runway (19L/01R) Closure / Unavailability
+        body_text = (notam.get("body") or notam.get("raw_text") or "").upper()
         is_primary_closed = self._check_runway_closure(
-            self.primary_runways, text_to_search, q_code
+            self.primary_runways, body_text, q_code
         )
         if is_primary_closed:
             matched_categories.append("PRIMARY_RUNWAY_CLOSED")
@@ -167,7 +172,7 @@ class NotamFilter:
 
         # 3. Check Secondary Runway (19R/01L) Closure / Unavailability
         is_secondary_closed = self._check_runway_closure(
-            self.secondary_runways, text_to_search, q_code
+            self.secondary_runways, body_text, q_code
         )
         if is_secondary_closed:
             matched_categories.append("SECONDARY_RUNWAY_CLOSED")
@@ -183,37 +188,59 @@ class NotamFilter:
         }
 
     def _check_runway_closure(
-        self, runway_list: List[str], text: str, q_code: str
+        self, runway_list: List[str], body_text: str, q_code: str
     ) -> bool:
         """
-        Verifies if any runway in runway_list is explicitly closed / unavailable.
+        Verifies if any runway in runway_list is closed or unavailable.
+        Uses clause-level matching so navaid outages (ILS/LOC/GP/DME),
+        lighting-only remarks (ALS OF RWY ... NOT AVBL), and taxiway turn/link
+        restrictions (TWY P ON RWY 19L, TWY A BTN RWY ...) do not trigger
+        false runway-closure alerts.
         """
-        # Look for mentions of any runway identifier in the list
-        runway_mentioned = False
-        matched_rwy_identifier = None
-
-        for rwy in runway_list:
-            # Matches 'RWY 19L', 'RUNWAY 19L', '19L/01R', etc.
-            pattern = r"(?:RWY|RUNWAY)?\s*\b" + re.escape(rwy) + r"\b"
-            if re.search(pattern, text):
-                runway_mentioned = True
-                matched_rwy_identifier = rwy
-                break
-
-        if not runway_mentioned:
+        q_upper = (q_code or "").upper()
+        # Navaid/procedure Q-codes (QI*, QN*, QP*) are not physical runway closures
+        if q_upper.startswith(("QI", "QN", "QP")):
             return False
 
-        # If runway is mentioned, check if a closure indicator is present
-        # e.g. "RWY 19L/01R CLSD", "RWY 19L NOT AVBL", "RWY 01R CLOSED"
-        has_closure_word = False
-        for ind in self.closure_indicators:
-            pattern = r"\b" + re.escape(ind) + r"\b"
-            if re.search(pattern, text):
-                has_closure_word = True
-                break
+        normalized = re.sub(r"\s+", " ", body_text).strip()
+        clauses = re.split(r"(?:\.\s+|\s+RMK:\s*)", normalized)
 
-        # Also check Q-code for runway closure (QMRLC = Runway closed)
-        if q_code == "QMRLC" or "QMRLC" in text:
-            has_closure_word = True
+        rwy_union = "|".join(re.escape(r) for r in sorted(runway_list, key=len, reverse=True))
+        closure_union = "|".join(re.escape(ind) for ind in self.closure_indicators)
 
-        return has_closure_word
+        # Phrases that reference a runway only as a landmark/attachment, not the runway itself
+        non_runway_subject_re = re.compile(
+            rf"(?:\b(?:ILS|LOC|GP|DME|VOR|ALS|PAPI|TWY|TAXIWAY|TURN\s+FM\s+TWY(?:\s+[A-Z0-9]+)?\s+ON|BTN)\b[^.]*?\b(?:{rwy_union})\b)"
+        )
+        runway_subject_re = re.compile(
+            rf"\b(?:RWY|RUNWAY)\s+(?:{rwy_union})\b|\b(?:{rwy_union})\b"
+        )
+        closure_re = re.compile(rf"\b(?:{closure_union})\b")
+
+        for clause in clauses:
+            clause = clause.strip()
+            if not clause:
+                continue
+
+            # Skip clauses where the runway is explicitly stated as available for ops
+            if re.search(rf"\b(?:RWY|RUNWAY)\s+(?:{rwy_union})\s+AVBL\b", clause):
+                continue
+
+            if not closure_re.search(clause):
+                continue
+
+            # Remove landmark references like "TWY A BTN RWY 19R/01L AND 19L/01R"
+            # or "ALS OF RWY 19R" or "LEFT TURN FM TWY P ON RWY 19L" before checking
+            # whether this runway itself is the closed subject.
+            cleaned = non_runway_subject_re.sub(" ", clause)
+            # Also handle "BTN RWY A AND B" second runway after "AND"
+            cleaned = re.sub(
+                rf"\bBTN\s+(?:RWY|RUNWAY)?\s*[A-Z0-9/]+\s+AND\s+(?:RWY|RUNWAY)?\s*(?:{rwy_union})\b",
+                " ",
+                cleaned,
+            )
+
+            if runway_subject_re.search(cleaned):
+                return True
+
+        return False

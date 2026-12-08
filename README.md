@@ -42,23 +42,19 @@ _RWY 19L/01R CLSD DUE WIP ELECTRICAL CABLE REPAIR FOR AGL LIGHTING._
 
 ---
 
-## 🔔 মোবাইল অ্যালার্ট পাওয়ার সবচেয়ে সহজ ও ফ্রি উপায় (Zero-Hassle Solution)
+## 🔔 টেলিগ্রাম বট সেটআপ গাইড (১০০% ফ্রি ও স্থায়ী)
 
-CallMeBot একটি শেয়ার্ড ফ্রি সার্ভিস হওয়ায় মাঝেমাঝে অতিরিক্ত ট্রাফিকের কারণে **"API is full"** বা কিউ ফুল হয়ে যায় এবং মেসেজ ব্লক হয়ে যায়। 
+### ধাপ ১: Telegram Bot তৈরি করুন (৩০ সেকেন্ড)
+1. আপনার ফোনে **Telegram** অ্যাপ খুলে সার্চ করুন: **`@BotFather`** (নীল ভেরিফাইড টিক চিহ্ন থাকবে)।
+2. `@BotFather`-কে `/newbot` লিখে পাঠান।
+3. বটের একটি নাম দিন (যেমন: `Kolkata NOTAM Alert`) এবং একটি ইউজারনেম দিন যার শেষে `bot` থাকবে (যেমন: `vecc_notam_alert_bot`)।
+4. `@BotFather` আপনাকে একটি **HTTP API Token** দেবে (যেমন: `7123456789:AAH...`)।
+5. আপনার নতুন বটের লিংকে (`t.me/your_bot_username`) ক্লিক করে **`Start`** চাপুন (অথবা `hi` লিখে পাঠান)।
 
-তাই আপনাকে কোনো ঝামেলা বা রেজিস্ট্রেশন ছাড়া ফোনে অ্যালার্ট পাওয়ার জন্য **ntfy.sh** সরাসরি বিল্ট-ইন করে দেওয়া হয়েছে:
-
-### অপশন ১: ntfy (কোনো অ্যাকাউন্ট বা ফোন নম্বর ছাড়াই ১ মিনিটে চালু)
-1. আপনার ফোনে **ntfy** ফ্রি অ্যাপ ইনস্টল করুন (Google Play Store বা iOS App Store এ পাওয়া যায়) অথবা ফোনের ক্রোম ব্রাউজারে যান:
-   👉 **`https://ntfy.sh/vecc_kolkata_notam_alerts`**
-2. **Subscribe** বাটনে চাপুন।
-3. ব্যাস! আপনার কাজ শেষ। GitHub Actions থেকে যখনই কোনো নতুন NOTAM বের হবে, সাথে সাথে আপনার ফোনে রিংটোন ও পুশ নোটিফিকেশন বেজে উঠবে!
-
-### অপশন ২: WhatsApp (CallMeBot)
-CallMeBot স্বাভাবিক হলে আপনি চাইলে GitHub Secrets-এ আপনার `CALLMEBOT_PHONE` এবং `CALLMEBOT_API_KEY` যোগ করে রাখতে পারেন, কোড স্বয়ংক্রিয়ভাবে WhatsApp-এও মেসেজ পাঠিয়ে দেবে।
-
-### অপশন ৩: Telegram
-টেলিগ্রাম ব্যবহার করলে `TELEGRAM_BOT_TOKEN` এবং `TELEGRAM_CHAT_ID` দিলেও সরাসরি টেলিগ্রামে মেসেজ চলে আসবে।
+### ধাপ ২: GitHub Secrets-এ যুক্ত করুন
+GitHub রিপোজিটরি > **Settings** > **Secrets and variables** > **Actions** > **New repository secret**-এ গিয়ে ২টি সিক্রেট যোগ করুন:
+- `TELEGRAM_BOT_TOKEN` = `@BotFather` থেকে পাওয়া টোকেন
+- `TELEGRAM_CHAT_ID` = আপনার টেলিগ্রাম চ্যাট আইডি (এটি আপনার বটে `/start` পাঠানোর পর `https://api.telegram.org/bot<TOKEN>/getUpdates` লিংক থেকেই পাওয়া যায়)
 
 ---
 

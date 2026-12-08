@@ -107,21 +107,27 @@ class NotamMonitor:
                     notam_id,
                     evaluation["categories"],
                 )
-                # Dispatch WhatsApp Alert
+                # Dispatch Alert
                 success = self.notifier.send_alert(evaluation)
-                new_matches_count += 1
 
-                # Record in state
-                self.seen_data[notam_id] = {
-                    "id": notam_id,
-                    "location": parsed["location"],
-                    "matched": True,
-                    "categories": evaluation["categories"],
-                    "reasons": evaluation["reasons"],
-                    "valid_from": parsed["valid_from"],
-                    "valid_to": parsed["valid_to"],
-                    "processed_at": datetime.now(timezone.utc).isoformat(),
-                }
+                if success or self.dry_run:
+                    new_matches_count += 1
+                    # Record in state only after successful dispatch
+                    self.seen_data[notam_id] = {
+                        "id": notam_id,
+                        "location": parsed["location"],
+                        "matched": True,
+                        "categories": evaluation["categories"],
+                        "reasons": evaluation["reasons"],
+                        "valid_from": parsed["valid_from"],
+                        "valid_to": parsed["valid_to"],
+                        "processed_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                else:
+                    logger.warning(
+                        "Alert dispatch did not succeed for %s; will retry on next cycle.",
+                        notam_id,
+                    )
             else:
                 logger.debug("NOTAM %s did not match target criteria. Skipping alert.", notam_id)
                 new_non_matches_count += 1
@@ -133,7 +139,10 @@ class NotamMonitor:
                     "processed_at": datetime.now(timezone.utc).isoformat(),
                 }
 
-        self._save_seen_data()
+        if not self.dry_run:
+            self._save_seen_data()
+        else:
+            logger.info("[DRY-RUN] Skipping state file update (%s).", self.data_file)
 
         stats = {
             "total_fetched": total_fetched,
